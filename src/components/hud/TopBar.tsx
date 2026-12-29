@@ -5,9 +5,15 @@ interface TopBarProps {
   viewMode: GraphViewMode;
   onViewModeChange: (mode: GraphViewMode) => void;
   noteCount: number;
+  linkCount: number;
 }
 
-export function TopBar({ viewMode, onViewModeChange, noteCount }: TopBarProps) {
+export function TopBar({
+  viewMode,
+  onViewModeChange,
+  noteCount,
+  linkCount,
+}: TopBarProps) {
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between px-4 py-3 sm:px-6">
       {/* Brand */}
@@ -18,7 +24,7 @@ export function TopBar({ viewMode, onViewModeChange, noteCount }: TopBarProps) {
         </span>
         <span className="hidden h-3 w-px bg-white/15 sm:inline-block" />
         <span className="font-mono-code hidden text-[11px] text-white/45 sm:inline-block">
-          {noteCount} nodes
+          {noteCount} nodes · {linkCount} links
         </span>
       </div>
 
