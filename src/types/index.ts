@@ -10,6 +10,28 @@ export interface Note {
 
 export type GraphViewMode = 'solar' | 'spiral';
 
+export type BackgroundStyle = 'void' | 'nebula' | 'obsidian' | 'grid';
+
+export interface GalaxySettings {
+  backgroundStyle: BackgroundStyle;
+  starCount: number;
+  showOrbitRings: boolean;
+  showDustBand: boolean;
+  orbitSpeed: number;
+  edgeOpacity: number;
+  glowIntensity: number;
+}
+
+export const DEFAULT_SETTINGS: GalaxySettings = {
+  backgroundStyle: 'void',
+  starCount: 2000,
+  showOrbitRings: true,
+  showDustBand: true,
+  orbitSpeed: 1.0,
+  edgeOpacity: 1.0,
+  glowIntensity: 1.0,
+};
+
 export type SyncStatus =
   | 'local'
   | 'idle'

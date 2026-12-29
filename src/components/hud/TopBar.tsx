@@ -1,5 +1,5 @@
 import type { User } from '@supabase/supabase-js';
-import { Orbit, Search, Plus, User as UserIcon } from 'lucide-react';
+import { Orbit, Search, Plus, Settings, User as UserIcon } from 'lucide-react';
 import type { GraphViewMode, SyncStatus } from '../../types';
 
 interface TopBarProps {
@@ -8,10 +8,12 @@ interface TopBarProps {
   noteCount: number;
   linkCount: number;
   sidebarOpen: boolean;
+  settingsOpen: boolean;
   hasActiveFilter: boolean;
   user: User | null;
   syncStatus: SyncStatus;
   onToggleSidebar: () => void;
+  onToggleSettings: () => void;
   onCreateNote: () => void;
   onOpenAuth: () => void;
 }
@@ -22,10 +24,12 @@ export function TopBar({
   noteCount,
   linkCount,
   sidebarOpen,
+  settingsOpen,
   hasActiveFilter,
   user,
   syncStatus,
   onToggleSidebar,
+  onToggleSettings,
   onCreateNote,
   onOpenAuth,
 }: TopBarProps) {
@@ -91,6 +95,18 @@ export function TopBar({
           {hasActiveFilter && !sidebarOpen && (
             <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-white" />
           )}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleSettings}
+          title="Settings"
+          className={`flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-md transition ${
+            settingsOpen
+              ? 'border-white bg-white text-black'
+              : 'border-white/12 bg-[#08080c]/80 text-white/70 hover:border-white/30 hover:text-white'
+          }`}
+        >
+          <Settings className="h-4 w-4" strokeWidth={1.7} />
         </button>
         <button
           type="button"

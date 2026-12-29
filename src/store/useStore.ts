@@ -1,13 +1,14 @@
 import { create } from 'zustand';
 import { extractTags, normalizeTitle } from '../lib/parser';
 import { SEED_NOTES } from '../lib/seedData';
+import { loadSettings, saveSettings } from '../lib/settingsStorage';
 import {
   hasInitializedVault,
   loadAllNotes,
   markVaultInitialized,
   saveAllNotes,
 } from '../lib/storage';
-import type { GraphViewMode, Note } from '../types';
+import { DEFAULT_SETTINGS, type GalaxySettings, type GraphViewMode, type Note } from '../types';
 
 function generateId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -35,6 +36,8 @@ interface GalaxianState {
   selectedNoteId: string | null;
   editorOpen: boolean;
   sidebarOpen: boolean;
+  settingsOpen: boolean;
+  settings: GalaxySettings;
   searchQuery: string;
   activeTag: string | null;
   viewMode: GraphViewMode;
@@ -50,6 +53,10 @@ interface GalaxianState {
   setActiveTag: (tag: string | null) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
+  setSettingsOpen: (open: boolean) => void;
+  toggleSettings: () => void;
+  updateSettings: (patch: Partial<GalaxySettings>) => void;
+  resetSettings: () => void;
   setEditorOpen: (open: boolean) => void;
 
   selectNode: (nodeId: string | null, openEditor?: boolean) => void;
@@ -79,6 +86,8 @@ export const useStore = create<GalaxianState>((set, get) => ({
   selectedNoteId: null,
   editorOpen: false,
   sidebarOpen: false,
+  settingsOpen: false,
+  settings: loadSettings(),
   searchQuery: '',
   activeTag: null,
   viewMode: 'solar',
@@ -109,7 +118,27 @@ export const useStore = create<GalaxianState>((set, get) => ({
     set((s) => ({ activeTag: s.activeTag === activeTag ? null : activeTag })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-  setEditorOpen: (editorOpen) => set({ editorOpen }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  toggleSettings: () =>
+    set((s) => ({
+      settingsOpen: !s.settingsOpen,
+      editorOpen: !s.settingsOpen ? false : s.editorOpen,
+    })),
+  updateSettings: (patch) =>
+    set((s) => {
+      const next = { ...s.settings, ...patch };
+      saveSettings(next);
+      return { settings: next };
+    }),
+  resetSettings: () => {
+    saveSettings(DEFAULT_SETTINGS);
+    set({ settings: DEFAULT_SETTINGS });
+  },
+  setEditorOpen: (editorOpen) =>
+    set((s) => ({
+      editorOpen,
+      settingsOpen: editorOpen ? false : s.settingsOpen,
+    })),
 
   selectNode: (nodeId, openEditor = true) => {
     if (!nodeId) {

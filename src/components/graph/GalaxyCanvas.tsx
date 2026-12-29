@@ -1,7 +1,13 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { GraphData, GraphNode, GraphViewMode } from '../../types';
+import type {
+  BackgroundStyle,
+  GalaxySettings,
+  GraphData,
+  GraphNode,
+  GraphViewMode,
+} from '../../types';
 import {
   buildOrbitRingPoints,
   computeHubAnchors,
@@ -20,6 +26,7 @@ interface GalaxyCanvasProps {
   viewMode: GraphViewMode;
   selectedNodeId: string | null;
   matchedNodeIds: Set<string> | null;
+  settings: GalaxySettings;
   paused: boolean;
   resetSignal: number;
   onSelectNode: (nodeId: string | null) => void;
@@ -54,17 +61,136 @@ interface CameraTween {
 
 const DEFAULT_CAMERA_SOLAR = new THREE.Vector3(0, 72, 138);
 const DEFAULT_CAMERA_SPIRAL = new THREE.Vector3(0, 96, 128);
+const MAX_STARS = 5000;
 
-function createStarfield(softDot: THREE.CanvasTexture): THREE.Group {
+interface BackgroundConfig {
+  bg: string;
+  fog: string;
+  fogDensity: number;
+  starSize: number;
+  starOpacity: number;
+}
+
+const BG_CONFIGS: Record<BackgroundStyle, BackgroundConfig> = {
+  void: {
+    bg: '#030305',
+    fog: '#030305',
+    fogDensity: 0.0022,
+    starSize: 1.85,
+    starOpacity: 0.78,
+  },
+  nebula: {
+    bg: '#06070c',
+    fog: '#070912',
+    fogDensity: 0.0018,
+    starSize: 2.0,
+    starOpacity: 0.85,
+  },
+  obsidian: {
+    bg: '#000000',
+    fog: '#000000',
+    fogDensity: 0.0012,
+    starSize: 1.45,
+    starOpacity: 0.68,
+  },
+  grid: {
+    bg: '#05070b',
+    fog: '#05070b',
+    fogDensity: 0.0021,
+    starSize: 1.55,
+    starOpacity: 0.52,
+  },
+};
+
+interface EnvironmentLayers {
+  starsGroup: THREE.Group;
+  starGeo: THREE.BufferGeometry;
+  starMat: THREE.PointsMaterial;
+  dustPoints: THREE.Points;
+  nebulaGroup: THREE.Group;
+  astroGridGroup: THREE.Group;
+  nebulaTex: THREE.CanvasTexture;
+}
+
+function createNebulaCloudTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(256, 256, 8, 256, 256, 256);
+  grad.addColorStop(0, 'rgba(185, 200, 232, 0.36)');
+  grad.addColorStop(0.32, 'rgba(120, 138, 178, 0.16)');
+  grad.addColorStop(0.68, 'rgba(65, 76, 108, 0.05)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createAstroGrid(): THREE.Group {
   const group = new THREE.Group();
+  const y = -28;
 
-  // Deep isotropic background stars
-  const count = 2000;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
+  // Concentric polar rings
+  const ringRadii = [30, 60, 95, 135, 180, 235];
+  const segments = 128;
+  for (let rIdx = 0; rIdx < ringRadii.length; rIdx++) {
+    const r = ringRadii[rIdx];
+    const pts = new Float32Array(segments * 3);
+    for (let i = 0; i < segments; i++) {
+      const a = (i / segments) * Math.PI * 2;
+      pts[i * 3] = Math.cos(a) * r;
+      pts[i * 3 + 1] = y;
+      pts[i * 3 + 2] = Math.sin(a) * r;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: '#cfd8eb',
+      transparent: true,
+      opacity: rIdx % 2 === 0 ? 0.14 : 0.075,
+      depthWrite: false,
+    });
+    group.add(new THREE.LineLoop(geo, mat));
+  }
 
-  for (let i = 0; i < count; i++) {
-    const r = 240 + Math.random() * 520;
+  // Radial azimuth spokes (12 sectors)
+  const spokeCount = 12;
+  const spokePts = new Float32Array(spokeCount * 6);
+  for (let i = 0; i < spokeCount; i++) {
+    const a = (i / spokeCount) * Math.PI * 2;
+    const base = i * 6;
+    spokePts[base] = Math.cos(a) * 16;
+    spokePts[base + 1] = y;
+    spokePts[base + 2] = Math.sin(a) * 16;
+    spokePts[base + 3] = Math.cos(a) * 235;
+    spokePts[base + 4] = y;
+    spokePts[base + 5] = Math.sin(a) * 235;
+  }
+  const spokeGeo = new THREE.BufferGeometry();
+  spokeGeo.setAttribute('position', new THREE.BufferAttribute(spokePts, 3));
+  const spokeMat = new THREE.LineBasicMaterial({
+    color: '#cfd8eb',
+    transparent: true,
+    opacity: 0.08,
+    depthWrite: false,
+  });
+  group.add(new THREE.LineSegments(spokeGeo, spokeMat));
+
+  return group;
+}
+
+function createEnvironment(softDot: THREE.CanvasTexture): EnvironmentLayers {
+  const starsGroup = new THREE.Group();
+
+  // Pre-allocated 5000-star buffer for instant 60 FPS slider updates via setDrawRange
+  const positions = new Float32Array(MAX_STARS * 3);
+  const colors = new Float32Array(MAX_STARS * 3);
+
+  for (let i = 0; i < MAX_STARS; i++) {
+    const r = 230 + Math.random() * 560;
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.acos(2 * Math.random() - 1);
 
@@ -72,17 +198,17 @@ function createStarfield(softDot: THREE.CanvasTexture): THREE.Group {
     positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
     positions[i * 3 + 2] = r * Math.cos(phi);
 
-    const b = 0.25 + Math.pow(Math.random(), 2.2) * 0.72;
+    const b = 0.24 + Math.pow(Math.random(), 2.2) * 0.74;
     colors[i * 3] = b;
     colors[i * 3 + 1] = b;
     colors[i * 3 + 2] = b;
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  const mat = new THREE.PointsMaterial({
+  const starMat = new THREE.PointsMaterial({
     size: 1.85,
     map: softDot,
     vertexColors: true,
@@ -93,16 +219,16 @@ function createStarfield(softDot: THREE.CanvasTexture): THREE.Group {
     sizeAttenuation: true,
   });
 
-  group.add(new THREE.Points(geo, mat));
+  starsGroup.add(new THREE.Points(starGeo, starMat));
 
   // Subtle galactic dust spiral band for spatial depth
-  const dustCount = 900;
+  const dustCount = 950;
   const dustPos = new Float32Array(dustCount * 3);
   const dustCol = new Float32Array(dustCount * 3);
 
   for (let i = 0; i < dustCount; i++) {
     const arm = i % 2;
-    const dist = 16 + Math.pow(Math.random(), 0.85) * 180;
+    const dist = 16 + Math.pow(Math.random(), 0.85) * 185;
     const angle = arm * Math.PI + dist * 0.036 + (Math.random() - 0.5) * 0.85;
     const spreadY = (Math.random() - 0.5) * (10 + dist * 0.06);
 
@@ -131,8 +257,48 @@ function createStarfield(softDot: THREE.CanvasTexture): THREE.Group {
     sizeAttenuation: true,
   });
 
-  group.add(new THREE.Points(dustGeo, dustMat));
-  return group;
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  starsGroup.add(dustPoints);
+
+  // Subtle silver nebula cloud sprites (used in `nebula` style)
+  const nebulaTex = createNebulaCloudTexture();
+  const nebulaGroup = new THREE.Group();
+  const clouds = [
+    { pos: [-160, 40, -210], scale: 360, op: 0.42, tint: '#a4b4d8' },
+    { pos: [190, -50, -180], scale: 320, op: 0.34, tint: '#c5cfe6' },
+    { pos: [-40, 120, 220], scale: 340, op: 0.28, tint: '#8d9cb8' },
+    { pos: [110, -90, 190], scale: 290, op: 0.26, tint: '#b5bfd6' },
+    { pos: [0, 0, -260], scale: 420, op: 0.22, tint: '#7f8ca8' },
+  ];
+  for (const c of clouds) {
+    const mat = new THREE.SpriteMaterial({
+      map: nebulaTex,
+      color: c.tint,
+      transparent: true,
+      opacity: c.op,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(c.pos[0], c.pos[1], c.pos[2]);
+    sprite.scale.setScalar(c.scale);
+    nebulaGroup.add(sprite);
+  }
+  nebulaGroup.visible = false;
+
+  // Polar observatory coordinate grid (used in `grid` style)
+  const astroGridGroup = createAstroGrid();
+  astroGridGroup.visible = false;
+
+  return {
+    starsGroup,
+    starGeo,
+    starMat,
+    dustPoints,
+    nebulaGroup,
+    astroGridGroup,
+    nebulaTex,
+  };
 }
 
 export function GalaxyCanvas({
@@ -140,6 +306,7 @@ export function GalaxyCanvas({
   viewMode,
   selectedNodeId,
   matchedNodeIds,
+  settings,
   paused,
   resetSignal,
   onSelectNode,
@@ -151,6 +318,7 @@ export function GalaxyCanvas({
   const viewModeRef = useRef(viewMode);
   const selectedIdRef = useRef(selectedNodeId);
   const matchedIdsRef = useRef(matchedNodeIds);
+  const settingsRef = useRef(settings);
   const pausedRef = useRef(paused);
   const onSelectRef = useRef(onSelectNode);
   const onHoverRef = useRef(onHoverNode);
@@ -158,6 +326,7 @@ export function GalaxyCanvas({
   viewModeRef.current = viewMode;
   selectedIdRef.current = selectedNodeId;
   matchedIdsRef.current = matchedNodeIds;
+  settingsRef.current = settings;
   pausedRef.current = paused;
   onSelectRef.current = onSelectNode;
   onHoverRef.current = onHoverNode;
@@ -166,6 +335,7 @@ export function GalaxyCanvas({
   const sceneApiRef = useRef<{
     rebuildGraph: (data: GraphData) => void;
     updateLayoutMode: (mode: GraphViewMode) => void;
+    applySettings: (next: GalaxySettings) => void;
     focusNode: (nodeId: string | null) => void;
     resetView: () => void;
   } | null>(null);
@@ -215,14 +385,37 @@ export function GalaxyCanvas({
     scene.add(rimLight);
 
     const textures = createProceduralTextures();
-    const starfield = createStarfield(textures.softDot);
-    scene.add(starfield);
+    const env = createEnvironment(textures.softDot);
+    scene.add(env.starsGroup);
+    scene.add(env.nebulaGroup);
+    scene.add(env.astroGridGroup);
 
     // Dynamic groups
     const nodesGroup = new THREE.Group();
     const orbitsGroup = new THREE.Group();
     scene.add(orbitsGroup);
     scene.add(nodesGroup);
+
+    const applySettings = (next: GalaxySettings) => {
+      const cfg = BG_CONFIGS[next.backgroundStyle];
+      scene.background = new THREE.Color(cfg.bg);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.set(cfg.fog);
+        scene.fog.density = cfg.fogDensity;
+      }
+
+      env.starGeo.setDrawRange(0, Math.min(MAX_STARS, Math.max(0, next.starCount)));
+      env.starMat.size = cfg.starSize;
+      env.starMat.opacity = cfg.starOpacity;
+
+      env.dustPoints.visible =
+        next.showDustBand && next.backgroundStyle !== 'obsidian';
+      env.nebulaGroup.visible = next.backgroundStyle === 'nebula';
+      env.astroGridGroup.visible = next.backgroundStyle === 'grid';
+      orbitsGroup.visible = next.showOrbitRings;
+    };
+
+    applySettings(settingsRef.current);
 
     // Selection reticle ring
     const reticlePts: number[] = [];
@@ -555,6 +748,7 @@ export function GalaxyCanvas({
     sceneApiRef.current = {
       rebuildGraph,
       updateLayoutMode,
+      applySettings,
       focusNode,
       resetView,
     };
@@ -630,8 +824,9 @@ export function GalaxyCanvas({
       lastTime = now;
 
       if (!pausedRef.current) {
-        simTime += dt;
-        starfield.rotation.y += dt * 0.008;
+        simTime += dt * settingsRef.current.orbitSpeed;
+        env.starsGroup.rotation.y += dt * 0.008;
+        env.nebulaGroup.rotation.y += dt * 0.003;
       }
 
       // Raycast hover
@@ -691,18 +886,25 @@ export function GalaxyCanvas({
         }
 
         const dimmed = hasFocus || hasFilter;
+        const glowMul = settingsRef.current.glowIntensity;
 
         if (v.node.isGhost) {
           v.bodyMat.opacity = dimmed ? 0.08 + brightness * 0.42 : 0.32;
         } else if (v.node.isHub && v.glowSprite && v.glowMat) {
           const pulse = 1 + Math.sin(simTime * 1.4 + v.node.orbitPhase) * 0.06;
           v.glowSprite.scale.setScalar(v.baseGlowScale * pulse * (isFocused ? 1.24 : 1));
-          v.glowMat.opacity = dimmed ? 0.1 + brightness * 0.8 : 0.85;
+          v.glowMat.opacity = Math.min(
+            1,
+            (dimmed ? 0.1 + brightness * 0.8 : 0.85) * glowMul,
+          );
         } else if (v.glowSprite && v.glowMat) {
           v.glowSprite.scale.setScalar(v.baseGlowScale * (isFocused ? 1.38 : 1));
-          v.glowMat.opacity = dimmed
-            ? 0.04 + brightness * 0.56
-            : 0.24 + v.node.luminance * 0.22;
+          v.glowMat.opacity = Math.min(
+            1,
+            (dimmed
+              ? 0.04 + brightness * 0.56
+              : 0.24 + v.node.luminance * 0.22) * glowMul,
+          );
           if (v.bodyMat instanceof THREE.MeshStandardMaterial) {
             v.bodyMat.emissiveIntensity = dimmed
               ? 0.05 + brightness * 0.52
@@ -751,6 +953,7 @@ export function GalaxyCanvas({
           if (activeFocusId) {
             c = isHighlighted ? (edge.isGhost ? 0.55 : 0.92) : 0.045;
           }
+          c = Math.min(1, c * settingsRef.current.edgeOpacity);
 
           colArr[base] = c;
           colArr[base + 1] = c;
@@ -808,6 +1011,22 @@ export function GalaxyCanvas({
       ghostGeo.dispose();
       reticleGeo.dispose();
       reticleMat.dispose();
+      env.starGeo.dispose();
+      env.starMat.dispose();
+      env.dustPoints.geometry.dispose();
+      (env.dustPoints.material as THREE.Material).dispose();
+      env.nebulaTex.dispose();
+      env.nebulaGroup.traverse((obj) => {
+        if (obj instanceof THREE.Sprite) {
+          obj.material.dispose();
+        }
+      });
+      env.astroGridGroup.traverse((obj) => {
+        if (obj instanceof THREE.Line || obj instanceof THREE.LineSegments || obj instanceof THREE.LineLoop) {
+          obj.geometry.dispose();
+          (obj.material as THREE.Material).dispose();
+        }
+      });
       textures.dispose();
       renderer.dispose();
 
@@ -827,6 +1046,10 @@ export function GalaxyCanvas({
   useEffect(() => {
     sceneApiRef.current?.updateLayoutMode(viewMode);
   }, [viewMode]);
+
+  useEffect(() => {
+    sceneApiRef.current?.applySettings(settings);
+  }, [settings]);
 
   useEffect(() => {
     if (selectedNodeId) {

@@ -6,6 +6,7 @@ import { AuthModal } from './components/hud/AuthModal';
 import { CommandSidebar } from './components/hud/CommandSidebar';
 import { GraphControls } from './components/hud/GraphControls';
 import { NodeTooltip } from './components/hud/NodeTooltip';
+import { SettingsPanel } from './components/hud/SettingsPanel';
 import { TopBar } from './components/hud/TopBar';
 import { buildGraphData } from './lib/graphBuilder';
 import { getOAuthRedirectUrl, supabase } from './lib/supabase';
@@ -22,6 +23,8 @@ export default function App() {
     selectedNoteId,
     editorOpen,
     sidebarOpen,
+    settingsOpen,
+    settings,
     searchQuery,
     activeTag,
     viewMode,
@@ -36,6 +39,10 @@ export default function App() {
     setActiveTag,
     setSidebarOpen,
     toggleSidebar,
+    setSettingsOpen,
+    toggleSettings,
+    updateSettings,
+    resetSettings,
     setEditorOpen,
     selectNode,
     createNote,
@@ -282,7 +289,9 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (editorOpen) {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (editorOpen) {
           setEditorOpen(false);
         } else if (sidebarOpen) {
           setSidebarOpen(false);
@@ -312,7 +321,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editorOpen, sidebarOpen, toggleSidebar, setEditorOpen, setSidebarOpen, selectNode, triggerReset, togglePause]);
+  }, [settingsOpen, editorOpen, sidebarOpen, toggleSidebar, setSettingsOpen, setEditorOpen, setSidebarOpen, selectNode, triggerReset, togglePause]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#030305]">
@@ -321,6 +330,7 @@ export default function App() {
         viewMode={viewMode}
         selectedNodeId={selectedNoteId}
         matchedNodeIds={matchedNodeIds}
+        settings={settings}
         paused={paused}
         resetSignal={resetSignal}
         onSelectNode={(id) => selectNode(id, Boolean(id))}
@@ -333,15 +343,17 @@ export default function App() {
         noteCount={graph.nodes.length}
         linkCount={graph.edges.length}
         sidebarOpen={sidebarOpen}
+        settingsOpen={settingsOpen}
         hasActiveFilter={hasActiveFilter}
         user={user}
         syncStatus={syncStatus}
         onToggleSidebar={toggleSidebar}
+        onToggleSettings={toggleSettings}
         onCreateNote={() => createNote()}
         onOpenAuth={() => setAuthOpen(true)}
       />
 
-      {!editorOpen && !sidebarOpen && <NodeTooltip info={hoveredInfo} />}
+      {!editorOpen && !sidebarOpen && !settingsOpen && <NodeTooltip info={hoveredInfo} />}
 
       <CommandSidebar
         open={sidebarOpen}
@@ -360,6 +372,16 @@ export default function App() {
         onClose={() => setSidebarOpen(false)}
       />
 
+      <SettingsPanel
+        open={settingsOpen}
+        settings={settings}
+        viewMode={viewMode}
+        onUpdate={updateSettings}
+        onViewModeChange={setViewMode}
+        onReset={resetSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
+
       <NoteEditor
         note={editorOpen ? selectedNote : null}
         allNotes={activeNotes}
@@ -370,7 +392,7 @@ export default function App() {
         onSelectTag={handleSelectTagFromNote}
       />
 
-      {!editorOpen && (
+      {!editorOpen && !settingsOpen && (
         <GraphControls
           paused={paused}
           onTogglePause={togglePause}

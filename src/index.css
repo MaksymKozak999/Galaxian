@@ -58,3 +58,40 @@ body,
     radial-gradient(circle at 82% 76%, rgba(255, 255, 255, 0.025) 0%, transparent 32%),
     #030305;
 }
+
+/* Minimalist monochrome range slider */
+.galaxian-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+  outline: none;
+}
+
+.galaxian-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #060609;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.galaxian-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+.galaxian-slider::-moz-range-thumb {
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #060609;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+}
