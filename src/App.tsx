@@ -6,11 +6,14 @@ import { GraphControls } from './components/hud/GraphControls';
 import { NodeTooltip } from './components/hud/NodeTooltip';
 import { TopBar } from './components/hud/TopBar';
 import { buildGraphData } from './lib/graphBuilder';
+import { exportVaultAsZip, importVaultFromZip } from './lib/zip';
 import { useStore } from './store/useStore';
 
 export default function App() {
   const {
     notes,
+    hydrated,
+    lastSavedAt,
     selectedNoteId,
     editorOpen,
     sidebarOpen,
@@ -19,6 +22,8 @@ export default function App() {
     viewMode,
     paused,
     resetSignal,
+    hydrateLocalVault,
+    setNotes,
     setViewMode,
     togglePause,
     triggerReset,
@@ -35,6 +40,22 @@ export default function App() {
   } = useStore();
 
   const [hoveredInfo, setHoveredInfo] = useState<HoveredNodeInfo | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Hydrate notes from IndexedDB on startup
+  useEffect(() => {
+    void hydrateLocalVault();
+  }, [hydrateLocalVault]);
 
   const activeNotes = useMemo(
     () => notes.filter((n) => !n.deletedAt),
@@ -81,6 +102,33 @@ export default function App() {
   const handleSelectTagFromNote = (tag: string) => {
     setActiveTag(tag);
     setSidebarOpen(true);
+  };
+
+  const handleExportZip = async () => {
+    try {
+      const count = await exportVaultAsZip(notes);
+      showToast(`Exported ${count} notes to .zip`);
+    } catch (err) {
+      console.error(err);
+      showToast('Export failed');
+    }
+  };
+
+  const handleImportZip = async (file: File) => {
+    try {
+      const result = await importVaultFromZip(file, notes);
+      if (result.createdCount === 0 && result.updatedCount === 0) {
+        showToast('No .md files found in archive');
+        return;
+      }
+      setNotes(result.notes);
+      showToast(
+        `Imported ${result.createdCount} new · ${result.updatedCount} updated`,
+      );
+    } catch (err) {
+      console.error(err);
+      showToast('Failed to read .zip archive');
+    }
   };
 
   // Global keyboard shortcuts
@@ -163,6 +211,8 @@ export default function App() {
         onToggleTag={setActiveTag}
         onSelectNote={(id) => selectNode(id, true)}
         onCreateNote={(title) => createNote(title)}
+        onExportZip={handleExportZip}
+        onImportZip={handleImportZip}
         onClose={() => setSidebarOpen(false)}
       />
 
@@ -186,12 +236,31 @@ export default function App() {
         />
       )}
 
+      {/* Minimalist bottom-center toast */}
+      {toast && (
+        <div
+          role="status"
+          className="font-mono-code pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/25 bg-[#08080c]/92 px-4 py-1.5 text-[11px] tracking-wide text-white shadow-xl backdrop-blur-md"
+        >
+          {toast}
+        </div>
+      )}
+
       {/* Minimalist bottom-left status hint */}
       {!sidebarOpen && (
         <footer className="pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col gap-1 text-[11px] text-white/35 sm:left-6">
           <span className="font-mono-code flex items-center gap-2">
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-white/65" />
-            LOCAL · MEMORY
+            {hydrated ? 'LOCAL · INDEXEDDB' : 'LOADING...'}
+            {lastSavedAt && (
+              <span className="text-white/25">
+                · SAVED{' '}
+                {new Date(lastSavedAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
           </span>
           <span className="font-mono-code hidden text-[10px] text-white/25 sm:inline">
             CTRL+K SEARCH · CLICK STAR TO EDIT · R RESET · SPACE PAUSE

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Search, X, Plus, Hash } from 'lucide-react';
+import { Search, X, Plus, Hash, Download, Upload } from 'lucide-react';
 import type { Note } from '../../types';
 
 interface CommandSidebarProps {
@@ -14,6 +14,8 @@ interface CommandSidebarProps {
   onToggleTag: (tag: string | null) => void;
   onSelectNote: (id: string) => void;
   onCreateNote: (title?: string) => void;
+  onExportZip: () => void;
+  onImportZip: (file: File) => void;
   onClose: () => void;
 }
 
@@ -29,9 +31,12 @@ export function CommandSidebar({
   onToggleTag,
   onSelectNote,
   onCreateNote,
+  onExportZip,
+  onImportZip,
   onClose,
 }: CommandSidebarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -189,8 +194,8 @@ export function CommandSidebar({
         )}
       </div>
 
-      {/* Footer create action */}
-      <div className="border-t border-white/10 p-3">
+      {/* Footer create & zip actions */}
+      <div className="space-y-2 border-t border-white/10 p-3">
         <button
           type="button"
           onClick={() => onCreateNote(searchQuery.trim() || undefined)}
@@ -199,6 +204,39 @@ export function CommandSidebar({
           <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
           New Note
         </button>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Import Obsidian .zip vault"
+            className="flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.03] py-1.5 text-[11px] text-white/75 transition hover:border-white/40 hover:text-white"
+          >
+            <Upload className="h-3 w-3" strokeWidth={1.8} />
+            Import .zip
+          </button>
+          <button
+            type="button"
+            onClick={onExportZip}
+            title="Export all notes as Obsidian .zip"
+            className="flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.03] py-1.5 text-[11px] text-white/75 transition hover:border-white/40 hover:text-white"
+          >
+            <Download className="h-3 w-3" strokeWidth={1.8} />
+            Export .zip
+          </button>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".zip,application/zip"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImportZip(file);
+            e.target.value = '';
+          }}
+        />
       </div>
     </aside>
   );

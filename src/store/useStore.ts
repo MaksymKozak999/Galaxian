@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { extractTags, normalizeTitle } from '../lib/parser';
 import { SEED_NOTES } from '../lib/seedData';
+import {
+  hasInitializedVault,
+  loadAllNotes,
+  markVaultInitialized,
+  saveAllNotes,
+} from '../lib/storage';
 import type { GraphViewMode, Note } from '../types';
 
 function generateId(): string {
@@ -24,6 +30,8 @@ function makeUniqueTitle(existing: Note[], desired: string): string {
 
 interface GalaxianState {
   notes: Note[];
+  hydrated: boolean;
+  lastSavedAt: string | null;
   selectedNoteId: string | null;
   editorOpen: boolean;
   sidebarOpen: boolean;
@@ -33,6 +41,7 @@ interface GalaxianState {
   paused: boolean;
   resetSignal: number;
 
+  hydrateLocalVault: () => Promise<void>;
   setNotes: (notes: Note[]) => void;
   setViewMode: (mode: GraphViewMode) => void;
   togglePause: () => void;
@@ -53,8 +62,20 @@ interface GalaxianState {
   openWikilink: (targetTitle: string) => void;
 }
 
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersist(notes: Note[], onSaved: (iso: string) => void): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    await saveAllNotes(notes);
+    onSaved(new Date().toISOString());
+  }, 320);
+}
+
 export const useStore = create<GalaxianState>((set, get) => ({
   notes: SEED_NOTES,
+  hydrated: false,
+  lastSavedAt: null,
   selectedNoteId: null,
   editorOpen: false,
   sidebarOpen: false,
@@ -64,7 +85,22 @@ export const useStore = create<GalaxianState>((set, get) => ({
   paused: false,
   resetSignal: 0,
 
-  setNotes: (notes) => set({ notes }),
+  hydrateLocalVault: async () => {
+    const stored = await loadAllNotes();
+    if (stored.length > 0 || hasInitializedVault()) {
+      set({ notes: stored, hydrated: true, lastSavedAt: new Date().toISOString() });
+    } else {
+      await saveAllNotes(SEED_NOTES);
+      markVaultInitialized();
+      set({ notes: SEED_NOTES, hydrated: true, lastSavedAt: new Date().toISOString() });
+    }
+  },
+
+  setNotes: (notes) => {
+    set({ notes });
+    markVaultInitialized();
+    schedulePersist(notes, (iso) => set({ lastSavedAt: iso }));
+  },
   setViewMode: (viewMode) => set({ viewMode }),
   togglePause: () => set((s) => ({ paused: !s.paused })),
   triggerReset: () => set((s) => ({ resetSignal: s.resetSignal + 1 })),
@@ -119,18 +155,21 @@ export const useStore = create<GalaxianState>((set, get) => ({
       deletedAt: null,
     };
 
+    const nextNotes = [note, ...state.notes];
     set({
-      notes: [note, ...state.notes],
+      notes: nextNotes,
       selectedNoteId: note.id,
       editorOpen: true,
     });
+    markVaultInitialized();
+    schedulePersist(nextNotes, (iso) => set({ lastSavedAt: iso }));
     return note;
   },
 
   updateNote: (id, patch) => {
     const now = new Date().toISOString();
-    set((s) => ({
-      notes: s.notes.map((note) => {
+    set((s) => {
+      const nextNotes = s.notes.map((note) => {
         if (note.id !== id) return note;
         const nextContent = patch.content ?? note.content;
         const nextTitle = patch.title ?? note.title;
@@ -147,19 +186,25 @@ export const useStore = create<GalaxianState>((set, get) => ({
           tags: nextTags,
           updatedAt: now,
         };
-      }),
-    }));
+      });
+      schedulePersist(nextNotes, (iso) => set({ lastSavedAt: iso }));
+      return { notes: nextNotes };
+    });
   },
 
   deleteNote: (id) => {
     const now = new Date().toISOString();
-    set((s) => ({
-      notes: s.notes.map((n) =>
+    set((s) => {
+      const nextNotes = s.notes.map((n) =>
         n.id === id ? { ...n, deletedAt: now, updatedAt: now } : n,
-      ),
-      selectedNoteId: s.selectedNoteId === id ? null : s.selectedNoteId,
-      editorOpen: s.selectedNoteId === id ? false : s.editorOpen,
-    }));
+      );
+      schedulePersist(nextNotes, (iso) => set({ lastSavedAt: iso }));
+      return {
+        notes: nextNotes,
+        selectedNoteId: s.selectedNoteId === id ? null : s.selectedNoteId,
+        editorOpen: s.selectedNoteId === id ? false : s.editorOpen,
+      };
+    });
   },
 
   openWikilink: (targetTitle) => {
