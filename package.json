@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "@types/three": "^0.188.0",
     "idb": "^8.0.4",
     "jszip": "^3.10.2",

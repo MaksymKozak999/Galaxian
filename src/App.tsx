@@ -1,13 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { NoteEditor } from './components/editor/NoteEditor';
 import { GalaxyCanvas, type HoveredNodeInfo } from './components/graph/GalaxyCanvas';
+import { AuthModal } from './components/hud/AuthModal';
 import { CommandSidebar } from './components/hud/CommandSidebar';
 import { GraphControls } from './components/hud/GraphControls';
 import { NodeTooltip } from './components/hud/NodeTooltip';
 import { TopBar } from './components/hud/TopBar';
 import { buildGraphData } from './lib/graphBuilder';
+import { getOAuthRedirectUrl, supabase } from './lib/supabase';
+import { syncNotesWithCloud } from './lib/sync';
 import { exportVaultAsZip, importVaultFromZip } from './lib/zip';
 import { useStore } from './store/useStore';
+import type { SyncStatus } from './types';
 
 export default function App() {
   const {
@@ -41,6 +46,16 @@ export default function App() {
 
   const [hoveredInfo, setHoveredInfo] = useState<HoveredNodeInfo | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const syncingRef = useRef(false);
+  const applyingRemoteRef = useRef(false);
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -56,6 +71,132 @@ export default function App() {
   useEffect(() => {
     void hydrateLocalVault();
   }, [hydrateLocalVault]);
+
+  const runSync = useCallback(
+    async (targetUser: User, showFeedback = false) => {
+      if (!supabase || syncingRef.current) return;
+      if (!navigator.onLine) {
+        setSyncStatus('offline');
+        return;
+      }
+
+      syncingRef.current = true;
+      setSyncStatus('syncing');
+      setSyncError(null);
+
+      try {
+        const result = await syncNotesWithCloud(targetUser.id, notesRef.current);
+        applyingRemoteRef.current = true;
+        setNotes(result.mergedNotes);
+        // Let React flush before re-enabling auto-sync trigger
+        setTimeout(() => {
+          applyingRemoteRef.current = false;
+        }, 100);
+
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+
+        if (showFeedback) {
+          showToast(
+            `Synced · ${result.pulledCount} pulled · ${result.pushedCount} pushed`,
+          );
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Sync failed';
+        setSyncStatus('error');
+        setSyncError(message);
+        if (showFeedback) showToast('Cloud sync failed');
+      } finally {
+        syncingRef.current = false;
+      }
+    },
+    [setNotes],
+  );
+
+  // Supabase auth session listener
+  useEffect(() => {
+    if (!supabase) return;
+
+    supabase.auth.getSession().then(({ data }) => {
+      const sessionUser = data.session?.user ?? null;
+      setUser(sessionUser);
+      setSyncStatus(sessionUser ? (navigator.onLine ? 'idle' : 'offline') : 'local');
+    });
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      const sessionUser = session?.user ?? null;
+      setUser(sessionUser);
+      if (!sessionUser) {
+        setSyncStatus('local');
+        setSyncError(null);
+      } else {
+        setSyncStatus(navigator.onLine ? 'idle' : 'offline');
+      }
+    });
+
+    return () => {
+      subscription.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Online / offline status listener
+  useEffect(() => {
+    const onOnline = () => {
+      if (user) void runSync(user, false);
+    };
+    const onOffline = () => {
+      if (user) setSyncStatus('offline');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [user, runSync]);
+
+  // Initial sync once local vault is hydrated and user is signed in
+  useEffect(() => {
+    if (hydrated && user) {
+      void runSync(user, false);
+    }
+  }, [hydrated, user, runSync]);
+
+  // Debounced background cloud sync after local edits
+  useEffect(() => {
+    if (!hydrated || !user || applyingRemoteRef.current) return;
+    if (!navigator.onLine) {
+      setSyncStatus('offline');
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void runSync(user, false);
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [notes, hydrated, user, runSync]);
+
+  const handleSignInGoogle = async () => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: getOAuthRedirectUrl() },
+    });
+    if (error) {
+      showToast(`Login error: ${error.message}`);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setUser(null);
+    setSyncStatus('local');
+    setSyncError(null);
+    setAuthOpen(false);
+    showToast('Signed out · local vault kept');
+  };
 
   const activeNotes = useMemo(
     () => notes.filter((n) => !n.deletedAt),
@@ -193,8 +334,11 @@ export default function App() {
         linkCount={graph.edges.length}
         sidebarOpen={sidebarOpen}
         hasActiveFilter={hasActiveFilter}
+        user={user}
+        syncStatus={syncStatus}
         onToggleSidebar={toggleSidebar}
         onCreateNote={() => createNote()}
+        onOpenAuth={() => setAuthOpen(true)}
       />
 
       {!editorOpen && !sidebarOpen && <NodeTooltip info={hoveredInfo} />}
@@ -236,6 +380,20 @@ export default function App() {
         />
       )}
 
+      <AuthModal
+        open={authOpen}
+        user={user}
+        syncStatus={syncStatus}
+        syncError={syncError}
+        lastSyncedAt={lastSyncedAt}
+        onClose={() => setAuthOpen(false)}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOut}
+        onSyncNow={() => {
+          if (user) void runSync(user, true);
+        }}
+      />
+
       {/* Minimalist bottom-center toast */}
       {toast && (
         <div
@@ -250,15 +408,38 @@ export default function App() {
       {!sidebarOpen && (
         <footer className="pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col gap-1 text-[11px] text-white/35 sm:left-6">
           <span className="font-mono-code flex items-center gap-2">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-white/65" />
-            {hydrated ? 'LOCAL · INDEXEDDB' : 'LOADING...'}
-            {lastSavedAt && (
+            <span
+              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                syncStatus === 'syncing'
+                  ? 'animate-pulse bg-white'
+                  : syncStatus === 'error'
+                    ? 'border border-white bg-transparent'
+                    : syncStatus === 'offline'
+                      ? 'bg-white/30'
+                      : 'bg-white/70'
+              }`}
+            />
+            {!hydrated
+              ? 'LOADING...'
+              : user
+                ? syncStatus === 'syncing'
+                  ? 'CLOUD · SYNCING'
+                  : syncStatus === 'offline'
+                    ? 'OFFLINE · LOCAL'
+                    : syncStatus === 'error'
+                      ? 'CLOUD · ERROR'
+                      : 'CLOUD · SYNCED'
+                : 'LOCAL · INDEXEDDB'}
+            {(user ? lastSyncedAt : lastSavedAt) && (
               <span className="text-white/25">
-                · SAVED{' '}
-                {new Date(lastSavedAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                ·{' '}
+                {new Date((user ? lastSyncedAt : lastSavedAt)!).toLocaleTimeString(
+                  [],
+                  {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  },
+                )}
               </span>
             )}
           </span>

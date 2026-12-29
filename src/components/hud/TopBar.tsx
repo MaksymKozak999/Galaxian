@@ -1,5 +1,6 @@
-import { Orbit, Search, Plus, User } from 'lucide-react';
-import type { GraphViewMode } from '../../types';
+import type { User } from '@supabase/supabase-js';
+import { Orbit, Search, Plus, User as UserIcon } from 'lucide-react';
+import type { GraphViewMode, SyncStatus } from '../../types';
 
 interface TopBarProps {
   viewMode: GraphViewMode;
@@ -8,8 +9,11 @@ interface TopBarProps {
   linkCount: number;
   sidebarOpen: boolean;
   hasActiveFilter: boolean;
+  user: User | null;
+  syncStatus: SyncStatus;
   onToggleSidebar: () => void;
   onCreateNote: () => void;
+  onOpenAuth: () => void;
 }
 
 export function TopBar({
@@ -19,9 +23,15 @@ export function TopBar({
   linkCount,
   sidebarOpen,
   hasActiveFilter,
+  user,
+  syncStatus,
   onToggleSidebar,
   onCreateNote,
+  onOpenAuth,
 }: TopBarProps) {
+  const accountLabel = user
+    ? String(user.user_metadata?.full_name ?? user.email ?? 'Account').split(' ')[0]
+    : 'Guest';
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between px-4 py-3 sm:px-6">
       {/* Brand */}
@@ -93,11 +103,28 @@ export function TopBar({
         </button>
         <button
           type="button"
-          title="Account (Guest mode)"
-          className="flex h-9 items-center gap-2 rounded-full border border-white/12 bg-[#08080c]/80 px-3 text-xs text-white/70 backdrop-blur-md transition hover:border-white/30 hover:text-white"
+          onClick={onOpenAuth}
+          title={user ? `Signed in as ${user.email}` : 'Account & Cloud Sync'}
+          className="relative flex h-9 items-center gap-2 rounded-full border border-white/12 bg-[#08080c]/80 px-3 text-xs text-white/75 backdrop-blur-md transition hover:border-white/30 hover:text-white"
         >
-          <User className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="hidden md:inline">Guest</span>
+          {user ? (
+            <span
+              className={`h-2 w-2 rounded-full ${
+                syncStatus === 'syncing'
+                  ? 'animate-pulse bg-white'
+                  : syncStatus === 'error'
+                    ? 'border border-white bg-transparent'
+                    : syncStatus === 'offline'
+                      ? 'bg-white/35'
+                      : 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)]'
+              }`}
+            />
+          ) : (
+            <UserIcon className="h-3.5 w-3.5" strokeWidth={1.7} />
+          )}
+          <span className="hidden max-w-[96px] truncate md:inline">
+            {accountLabel}
+          </span>
         </button>
       </div>
     </header>
