@@ -44,10 +44,18 @@ interface NodeVisual {
   starRing?: THREE.LineLoop;
   orbitRing?: THREE.LineLoop;
   orbitMat?: THREE.LineBasicMaterial;
+  trailLine?: THREE.Line;
+  trailPosAttr?: THREE.BufferAttribute;
+  trailColAttr?: THREE.BufferAttribute;
+  trailMat?: THREE.LineBasicMaterial;
   currentPos: THREE.Vector3;
   targetPos: THREE.Vector3;
   baseGlowScale: number;
 }
+
+const CURVE_SEGMENTS = 16;
+const PULSES_PER_EDGE = 2;
+const TRAIL_SEGMENTS = 28;
 
 interface CameraTween {
   active: boolean;
@@ -393,8 +401,18 @@ export function GalaxyCanvas({
     // Dynamic groups
     const nodesGroup = new THREE.Group();
     const orbitsGroup = new THREE.Group();
+    const trailsGroup = new THREE.Group();
     scene.add(orbitsGroup);
+    scene.add(trailsGroup);
     scene.add(nodesGroup);
+
+    // Batched edge LineSegments (Quadratic Bezier curves) & flowing pulse Points
+    let edgeLines: THREE.LineSegments | null = null;
+    let edgePosAttr: THREE.BufferAttribute | null = null;
+    let edgeColAttr: THREE.BufferAttribute | null = null;
+    let pulsePoints: THREE.Points | null = null;
+    let pulsePosAttr: THREE.BufferAttribute | null = null;
+    let pulseColAttr: THREE.BufferAttribute | null = null;
 
     const applySettings = (next: GalaxySettings) => {
       const cfg = BG_CONFIGS[next.backgroundStyle];
@@ -413,6 +431,10 @@ export function GalaxyCanvas({
       env.nebulaGroup.visible = next.backgroundStyle === 'nebula';
       env.astroGridGroup.visible = next.backgroundStyle === 'grid';
       orbitsGroup.visible = next.showOrbitRings;
+      trailsGroup.visible = next.showOrbitTrails;
+      if (pulsePoints) {
+        pulsePoints.visible = next.showLinkPulses;
+      }
     };
 
     applySettings(settingsRef.current);
@@ -438,11 +460,6 @@ export function GalaxyCanvas({
     const sphereGeo = new THREE.SphereGeometry(1, 24, 24);
     const ghostGeo = new THREE.IcosahedronGeometry(1, 1);
 
-    // Batched edge LineSegments
-    let edgeLines: THREE.LineSegments | null = null;
-    let edgePosAttr: THREE.BufferAttribute | null = null;
-    let edgeColAttr: THREE.BufferAttribute | null = null;
-
     let currentGraph: GraphData = { nodes: [], edges: [], hubIds: [] };
     let hubAnchors = computeHubAnchors(currentGraph, viewModeRef.current);
     const visuals = new Map<string, NodeVisual>();
@@ -456,6 +473,10 @@ export function GalaxyCanvas({
     let pointerDownPos = { x: 0, y: 0 };
 
     const tempVec = new THREE.Vector3();
+    const trailVec = new THREE.Vector3();
+    const curveMid = new THREE.Vector3();
+    const curveCtrl = new THREE.Vector3();
+    const curveDir = new THREE.Vector3();
     const projVec = new THREE.Vector3();
 
     const tween: CameraTween = {
@@ -496,11 +517,16 @@ export function GalaxyCanvas({
           v.orbitRing.geometry.dispose();
           v.orbitMat?.dispose();
         }
+        if (v.trailLine) {
+          v.trailLine.geometry.dispose();
+          v.trailMat?.dispose();
+        }
       }
       visuals.clear();
       hitMeshes.length = 0;
       nodesGroup.clear();
       orbitsGroup.clear();
+      trailsGroup.clear();
 
       if (edgeLines) {
         scene.remove(edgeLines);
@@ -509,6 +535,15 @@ export function GalaxyCanvas({
         edgeLines = null;
         edgePosAttr = null;
         edgeColAttr = null;
+      }
+
+      if (pulsePoints) {
+        scene.remove(pulsePoints);
+        pulsePoints.geometry.dispose();
+        (pulsePoints.material as THREE.Material).dispose();
+        pulsePoints = null;
+        pulsePosAttr = null;
+        pulseColAttr = null;
       }
     };
 
@@ -675,6 +710,33 @@ export function GalaxyCanvas({
         hitMeshes.push(hitMesh);
 
         nodesGroup.add(group);
+
+        // Create fading orbital trail for non-hub planets (including ghost moons)
+        let trailLine: THREE.Line | undefined;
+        let trailPosAttr: THREE.BufferAttribute | undefined;
+        let trailColAttr: THREE.BufferAttribute | undefined;
+        let trailMat: THREE.LineBasicMaterial | undefined;
+
+        if (!node.isHub && node.hubId) {
+          const tPos = new Float32Array((TRAIL_SEGMENTS + 1) * 3);
+          const tCol = new Float32Array((TRAIL_SEGMENTS + 1) * 3);
+          const tGeo = new THREE.BufferGeometry();
+          trailPosAttr = new THREE.BufferAttribute(tPos, 3);
+          trailColAttr = new THREE.BufferAttribute(tCol, 3);
+          tGeo.setAttribute('position', trailPosAttr);
+          tGeo.setAttribute('color', trailColAttr);
+
+          trailMat = new THREE.LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: node.isGhost ? 0.5 : 0.92,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          trailLine = new THREE.Line(tGeo, trailMat);
+          trailsGroup.add(trailLine);
+        }
+
         visuals.set(node.id, {
           node,
           group,
@@ -684,6 +746,10 @@ export function GalaxyCanvas({
           glowSprite,
           glowMat,
           starRing,
+          trailLine,
+          trailPosAttr,
+          trailColAttr,
+          trailMat,
           currentPos: initialPos.clone(),
           targetPos: initialPos.clone(),
           baseGlowScale,
@@ -692,27 +758,54 @@ export function GalaxyCanvas({
 
       rebuildOrbits(viewModeRef.current);
 
-      // Build batched edge segments
+      // Build batched Quadratic Bezier curve segments for all edges
       const edgeCount = data.edges.length;
-      const ePos = new Float32Array(Math.max(edgeCount, 1) * 6);
-      const eCol = new Float32Array(Math.max(edgeCount, 1) * 6);
+      const vertsPerEdge = CURVE_SEGMENTS * 2;
+      const ePos = new Float32Array(Math.max(edgeCount, 1) * vertsPerEdge * 3);
+      const eCol = new Float32Array(Math.max(edgeCount, 1) * vertsPerEdge * 3);
       const eGeo = new THREE.BufferGeometry();
       edgePosAttr = new THREE.BufferAttribute(ePos, 3);
       edgeColAttr = new THREE.BufferAttribute(eCol, 3);
       eGeo.setAttribute('position', edgePosAttr);
       eGeo.setAttribute('color', edgeColAttr);
-      eGeo.setDrawRange(0, edgeCount * 2);
+      eGeo.setDrawRange(0, edgeCount * vertsPerEdge);
 
       const eMat = new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
 
       edgeLines = new THREE.LineSegments(eGeo, eMat);
       scene.add(edgeLines);
+
+      // Build batched flowing pulse dots traveling along each Bezier edge
+      const totalPulses = Math.max(edgeCount, 1) * PULSES_PER_EDGE;
+      const pPos = new Float32Array(totalPulses * 3);
+      const pCol = new Float32Array(totalPulses * 3);
+      const pGeo = new THREE.BufferGeometry();
+      pulsePosAttr = new THREE.BufferAttribute(pPos, 3);
+      pulseColAttr = new THREE.BufferAttribute(pCol, 3);
+      pGeo.setAttribute('position', pulsePosAttr);
+      pGeo.setAttribute('color', pulseColAttr);
+      pGeo.setDrawRange(0, edgeCount * PULSES_PER_EDGE);
+
+      const pMat = new THREE.PointsMaterial({
+        size: 1.55,
+        map: textures.softDot,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+      });
+
+      pulsePoints = new THREE.Points(pGeo, pMat);
+      pulsePoints.visible = settingsRef.current.showLinkPulses;
+      scene.add(pulsePoints);
     };
 
     const updateLayoutMode = (mode: GraphViewMode) => {
@@ -924,12 +1017,75 @@ export function GalaxyCanvas({
             v.orbitMat.opacity = dimmed ? baseOp * 0.35 : baseOp;
           }
         }
+
+        // Update fading orbital trail behind moving planets
+        if (
+          settingsRef.current.showOrbitTrails &&
+          v.trailPosAttr &&
+          v.trailColAttr &&
+          !v.node.isHub &&
+          v.node.hubId
+        ) {
+          const tPos = v.trailPosAttr.array as Float32Array;
+          const tCol = v.trailColAttr.array as Float32Array;
+          const mode = viewModeRef.current;
+          const speedFactor = mode === 'solar' ? 1.0 : 0.72;
+          const angularVel = v.node.orbitSpeed * speedFactor;
+          const arcSpan =
+            Math.min(1.8, Math.max(0.28, angularVel * 1.65)) *
+            settingsRef.current.trailLength;
+          const dTime = angularVel > 0 ? arcSpan / angularVel : 0;
+
+          // Keep trail anchored smoothly to the planet's live interpolated position
+          const offsetX = v.currentPos.x - v.targetPos.x;
+          const offsetY = v.currentPos.y - v.targetPos.y;
+          const offsetZ = v.currentPos.z - v.targetPos.z;
+
+          let headIntensity = v.node.isGhost ? 0.24 : 0.52;
+          if (hasFocus) {
+            if (isFocused || isNeighbor || activeFocusId === v.node.hubId) {
+              headIntensity = v.node.isGhost ? 0.36 : 0.78;
+            } else {
+              headIntensity = 0.09;
+            }
+          } else if (hasFilter && !matchesFilter) {
+            headIntensity = 0.08;
+          }
+          headIntensity = Math.min(1, headIntensity * Math.max(0.4, glowMul));
+
+          for (let s = 0; s <= TRAIL_SEGMENTS; s++) {
+            const frac = s / TRAIL_SEGMENTS;
+            evaluateNodePosition(
+              v.node,
+              hubAnchors,
+              mode,
+              simTime - frac * dTime,
+              trailVec,
+            );
+            const idx = s * 3;
+            tPos[idx] = trailVec.x + offsetX;
+            tPos[idx + 1] = trailVec.y + offsetY;
+            tPos[idx + 2] = trailVec.z + offsetZ;
+
+            const fade = Math.pow(1 - frac, 2.2) * headIntensity;
+            tCol[idx] = fade;
+            tCol[idx + 1] = fade;
+            tCol[idx + 2] = fade;
+          }
+          v.trailPosAttr.needsUpdate = true;
+          v.trailColAttr.needsUpdate = true;
+        }
       }
 
-      // Update batched energy filaments
+      // Update batched curved Quadratic Bezier filaments & flowing pulse dots
       if (edgePosAttr && edgeColAttr) {
         const posArr = edgePosAttr.array as Float32Array;
         const colArr = edgeColAttr.array as Float32Array;
+        const pPosArr = pulsePosAttr ? (pulsePosAttr.array as Float32Array) : null;
+        const pColArr = pulseColAttr ? (pulseColAttr.array as Float32Array) : null;
+        const curvature = settingsRef.current.linkCurvature;
+        const edgeMul = settingsRef.current.edgeOpacity;
+        const glowMul = Math.max(0.35, settingsRef.current.glowIntensity);
 
         for (let i = 0; i < currentGraph.edges.length; i++) {
           const edge = currentGraph.edges[i];
@@ -937,34 +1093,143 @@ export function GalaxyCanvas({
           const b = visuals.get(edge.target);
           if (!a || !b) continue;
 
-          const base = i * 6;
-          posArr[base] = a.currentPos.x;
-          posArr[base + 1] = a.currentPos.y;
-          posArr[base + 2] = a.currentPos.z;
-          posArr[base + 3] = b.currentPos.x;
-          posArr[base + 4] = b.currentPos.y;
-          posArr[base + 5] = b.currentPos.z;
+          // Compute arched control point perpendicular to the link
+          curveMid.addVectors(a.currentPos, b.currentPos).multiplyScalar(0.5);
+          curveDir.subVectors(b.currentPos, a.currentPos);
+          const dist = curveDir.length();
+          const archSign = i % 2 === 0 ? 1 : -1;
+          const archAmount = Math.min(dist * 0.16, 15) * curvature;
 
-          const isHighlighted =
+          let perpX = -curveDir.z;
+          let perpY = dist * 0.52 * archSign;
+          let perpZ = curveDir.x;
+          const perpLen = Math.hypot(perpX, perpY, perpZ) || 1;
+          perpX /= perpLen;
+          perpY /= perpLen;
+          perpZ /= perpLen;
+
+          curveCtrl.set(
+            curveMid.x + perpX * archAmount * archSign,
+            curveMid.y + perpY * archAmount,
+            curveMid.z + perpZ * archAmount * archSign,
+          );
+
+          const isHighlighted = Boolean(
             activeFocusId &&
-            (edge.source === activeFocusId || edge.target === activeFocusId);
+              (edge.source === activeFocusId || edge.target === activeFocusId),
+          );
 
-          let c = edge.isGhost ? 0.11 : 0.2;
+          let baseC = edge.isGhost ? 0.11 : 0.2;
           if (activeFocusId) {
-            c = isHighlighted ? (edge.isGhost ? 0.55 : 0.92) : 0.045;
+            baseC = isHighlighted ? (edge.isGhost ? 0.5 : 0.85) : 0.04;
           }
-          c = Math.min(1, c * settingsRef.current.edgeOpacity);
+          baseC = Math.min(1, baseC * edgeMul);
 
-          colArr[base] = c;
-          colArr[base + 1] = c;
-          colArr[base + 2] = c;
-          colArr[base + 3] = c;
-          colArr[base + 4] = c;
-          colArr[base + 5] = c;
+          const edgeBaseVert = i * CURVE_SEGMENTS * 6;
+          const flowSpeed = isHighlighted ? 0.55 : 0.22;
+          const wavePhase = (simTime * flowSpeed + i * 0.37) % 1;
+
+          // Sample CURVE_SEGMENTS quadratic Bezier segments
+          let prevX = a.currentPos.x;
+          let prevY = a.currentPos.y;
+          let prevZ = a.currentPos.z;
+          let prevC = baseC;
+
+          for (let s = 1; s <= CURVE_SEGMENTS; s++) {
+            const u = s / CURVE_SEGMENTS;
+            const inv = 1 - u;
+            const x =
+              inv * inv * a.currentPos.x +
+              2 * inv * u * curveCtrl.x +
+              u * u * b.currentPos.x;
+            const y =
+              inv * inv * a.currentPos.y +
+              2 * inv * u * curveCtrl.y +
+              u * u * b.currentPos.y;
+            const z =
+              inv * inv * a.currentPos.z +
+              2 * inv * u * curveCtrl.z +
+              u * u * b.currentPos.z;
+
+            // Subtle traveling energy sheen along highlighted filaments
+            let c = baseC;
+            if (isHighlighted && settingsRef.current.showLinkPulses) {
+              const d = Math.abs(u - wavePhase);
+              const wrapped = Math.min(d, 1 - d);
+              const sheen = Math.exp(-(wrapped * wrapped) * 32) * 0.42;
+              c = Math.min(1, baseC + sheen);
+            }
+
+            const vOff = edgeBaseVert + (s - 1) * 6;
+            posArr[vOff] = prevX;
+            posArr[vOff + 1] = prevY;
+            posArr[vOff + 2] = prevZ;
+            posArr[vOff + 3] = x;
+            posArr[vOff + 4] = y;
+            posArr[vOff + 5] = z;
+
+            colArr[vOff] = prevC;
+            colArr[vOff + 1] = prevC;
+            colArr[vOff + 2] = prevC;
+            colArr[vOff + 3] = c;
+            colArr[vOff + 4] = c;
+            colArr[vOff + 5] = c;
+
+            prevX = x;
+            prevY = y;
+            prevZ = z;
+            prevC = c;
+          }
+
+          // Update flowing pulse dots traveling from source -> target along the Bezier curve
+          if (pPosArr && pColArr && settingsRef.current.showLinkPulses) {
+            const pSpeed = isHighlighted ? 0.52 : 0.2;
+            const pPeak = isHighlighted
+              ? edge.isGhost
+                ? 0.65
+                : 1.0
+              : activeFocusId
+                ? 0.06
+                : edge.isGhost
+                  ? 0.22
+                  : 0.36;
+
+            for (let p = 0; p < PULSES_PER_EDGE; p++) {
+              const u = (simTime * pSpeed + i * 0.27 + p / PULSES_PER_EDGE) % 1;
+              const inv = 1 - u;
+              const px =
+                inv * inv * a.currentPos.x +
+                2 * inv * u * curveCtrl.x +
+                u * u * b.currentPos.x;
+              const py =
+                inv * inv * a.currentPos.y +
+                2 * inv * u * curveCtrl.y +
+                u * u * b.currentPos.y;
+              const pz =
+                inv * inv * a.currentPos.z +
+                2 * inv * u * curveCtrl.z +
+                u * u * b.currentPos.z;
+
+              const envFade = Math.sin(u * Math.PI);
+              const intensity = Math.min(1, pPeak * envFade * glowMul);
+
+              const pIdx = (i * PULSES_PER_EDGE + p) * 3;
+              pPosArr[pIdx] = px;
+              pPosArr[pIdx + 1] = py;
+              pPosArr[pIdx + 2] = pz;
+              pColArr[pIdx] = intensity;
+              pColArr[pIdx + 1] = intensity;
+              pColArr[pIdx + 2] = intensity;
+            }
+          }
         }
 
         edgePosAttr.needsUpdate = true;
         edgeColAttr.needsUpdate = true;
+        if (pulsePosAttr && pulseColAttr && settingsRef.current.showLinkPulses) {
+          pulsePosAttr.needsUpdate = true;
+          pulseColAttr.needsUpdate = true;
+        }
       }
 
       // Update selection reticle

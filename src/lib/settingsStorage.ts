@@ -24,6 +24,22 @@ export function loadSettings(): GalaxySettings {
         typeof parsed.showDustBand === 'boolean'
           ? parsed.showDustBand
           : DEFAULT_SETTINGS.showDustBand,
+      showOrbitTrails:
+        typeof parsed.showOrbitTrails === 'boolean'
+          ? parsed.showOrbitTrails
+          : DEFAULT_SETTINGS.showOrbitTrails,
+      trailLength:
+        typeof parsed.trailLength === 'number'
+          ? Math.min(2.0, Math.max(0.2, parsed.trailLength))
+          : DEFAULT_SETTINGS.trailLength,
+      showLinkPulses:
+        typeof parsed.showLinkPulses === 'boolean'
+          ? parsed.showLinkPulses
+          : DEFAULT_SETTINGS.showLinkPulses,
+      linkCurvature:
+        typeof parsed.linkCurvature === 'number'
+          ? Math.min(1.8, Math.max(0, parsed.linkCurvature))
+          : DEFAULT_SETTINGS.linkCurvature,
       orbitSpeed:
         typeof parsed.orbitSpeed === 'number'
           ? Math.min(3, Math.max(0.1, parsed.orbitSpeed))

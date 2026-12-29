@@ -211,6 +211,22 @@ export function SettingsPanel({
             checked={settings.showOrbitRings}
             onChange={(showOrbitRings) => onUpdate({ showOrbitRings })}
           />
+          <ToggleRow
+            label="Orbital Trails"
+            checked={settings.showOrbitTrails}
+            onChange={(showOrbitTrails) => onUpdate({ showOrbitTrails })}
+          />
+          {settings.showOrbitTrails && (
+            <SliderRow
+              label="Trail Length"
+              valueLabel={`${Math.round(settings.trailLength * 100)}%`}
+              value={settings.trailLength}
+              min={0.2}
+              max={2.0}
+              step={0.1}
+              onChange={(trailLength) => onUpdate({ trailLength })}
+            />
+          )}
         </section>
 
         {/* Graph Dynamics */}
@@ -254,6 +270,20 @@ export function SettingsPanel({
             max={1.8}
             step={0.05}
             onChange={(edgeOpacity) => onUpdate({ edgeOpacity })}
+          />
+          <SliderRow
+            label="Link Curvature"
+            valueLabel={`${Math.round(settings.linkCurvature * 100)}%`}
+            value={settings.linkCurvature}
+            min={0}
+            max={1.8}
+            step={0.05}
+            onChange={(linkCurvature) => onUpdate({ linkCurvature })}
+          />
+          <ToggleRow
+            label="Flowing Link Pulses"
+            checked={settings.showLinkPulses}
+            onChange={(showLinkPulses) => onUpdate({ showLinkPulses })}
           />
           <SliderRow
             label="Star Glow"

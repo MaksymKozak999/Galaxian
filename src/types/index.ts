@@ -17,6 +17,10 @@ export interface GalaxySettings {
   starCount: number;
   showOrbitRings: boolean;
   showDustBand: boolean;
+  showOrbitTrails: boolean;
+  trailLength: number;
+  showLinkPulses: boolean;
+  linkCurvature: number;
   orbitSpeed: number;
   edgeOpacity: number;
   glowIntensity: number;
@@ -27,6 +31,10 @@ export const DEFAULT_SETTINGS: GalaxySettings = {
   starCount: 2000,
   showOrbitRings: true,
   showDustBand: true,
+  showOrbitTrails: true,
+  trailLength: 1.0,
+  showLinkPulses: true,
+  linkCurvature: 1.0,
   orbitSpeed: 1.0,
   edgeOpacity: 1.0,
   glowIntensity: 1.0,
