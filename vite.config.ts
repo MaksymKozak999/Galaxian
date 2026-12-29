@@ -8,4 +8,16 @@ export default defineConfig({
   server: {
     port: 5173,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+          supabase: ['@supabase/supabase-js'],
+          markdown: ['react-markdown', 'remark-gfm'],
+          zip: ['jszip', 'idb'],
+        },
+      },
+    },
+  },
 });
