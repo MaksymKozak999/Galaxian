@@ -19,6 +19,7 @@ interface GalaxyCanvasProps {
   graph: GraphData;
   viewMode: GraphViewMode;
   selectedNodeId: string | null;
+  matchedNodeIds: Set<string> | null;
   paused: boolean;
   resetSignal: number;
   onSelectNode: (nodeId: string | null) => void;
@@ -138,6 +139,7 @@ export function GalaxyCanvas({
   graph,
   viewMode,
   selectedNodeId,
+  matchedNodeIds,
   paused,
   resetSignal,
   onSelectNode,
@@ -148,12 +150,14 @@ export function GalaxyCanvas({
   // Refs so animation loop reads live props without recreating the WebGL renderer
   const viewModeRef = useRef(viewMode);
   const selectedIdRef = useRef(selectedNodeId);
+  const matchedIdsRef = useRef(matchedNodeIds);
   const pausedRef = useRef(paused);
   const onSelectRef = useRef(onSelectNode);
   const onHoverRef = useRef(onHoverNode);
 
   viewModeRef.current = viewMode;
   selectedIdRef.current = selectedNodeId;
+  matchedIdsRef.current = matchedNodeIds;
   pausedRef.current = paused;
   onSelectRef.current = onSelectNode;
   onHoverRef.current = onHoverNode;
@@ -351,6 +355,12 @@ export function GalaxyCanvas({
     let simTime = 0;
 
     const rebuildGraph = (data: GraphData) => {
+      // Preserve live positions so typing inside the editor never jars the galaxy
+      const prevPositions = new Map<string, THREE.Vector3>();
+      for (const [id, v] of visuals.entries()) {
+        prevPositions.set(id, v.currentPos.clone());
+      }
+
       clearDynamicScene();
       currentGraph = data;
       hubAnchors = computeHubAnchors(data, viewModeRef.current);
@@ -364,13 +374,14 @@ export function GalaxyCanvas({
 
       for (const node of data.nodes) {
         const group = new THREE.Group();
-        const initialPos = evaluateNodePosition(
+        const computedPos = evaluateNodePosition(
           node,
           hubAnchors,
           viewModeRef.current,
           simTime,
           new THREE.Vector3(),
         );
+        const initialPos = prevPositions.get(node.id) ?? computedPos;
         group.position.copy(initialPos);
 
         let bodyMat: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
@@ -647,6 +658,8 @@ export function GalaxyCanvas({
 
       const activeFocusId = hoveredId ?? selectedIdRef.current;
       const activeNeighbors = activeFocusId ? adjacency.get(activeFocusId) : null;
+      const filterSet = matchedIdsRef.current;
+      const hasFilter = Boolean(filterSet);
 
       // Update nodes smoothly
       const lerpAlpha = 1 - Math.exp(-dt * 4.5);
@@ -667,26 +680,32 @@ export function GalaxyCanvas({
         const isFocused = activeFocusId === v.node.id;
         const isNeighbor = Boolean(activeNeighbors?.has(v.node.id));
         const hasFocus = Boolean(activeFocusId);
+        const matchesFilter = !hasFilter || Boolean(filterSet?.has(v.node.id));
 
         let brightness = 1;
         if (hasFocus) {
           brightness = isFocused ? 1.0 : isNeighbor ? 0.92 : 0.22;
         }
+        if (hasFilter && !matchesFilter) {
+          brightness = Math.min(brightness, 0.14);
+        }
+
+        const dimmed = hasFocus || hasFilter;
 
         if (v.node.isGhost) {
-          v.bodyMat.opacity = hasFocus ? 0.16 + brightness * 0.45 : 0.32;
+          v.bodyMat.opacity = dimmed ? 0.08 + brightness * 0.42 : 0.32;
         } else if (v.node.isHub && v.glowSprite && v.glowMat) {
           const pulse = 1 + Math.sin(simTime * 1.4 + v.node.orbitPhase) * 0.06;
           v.glowSprite.scale.setScalar(v.baseGlowScale * pulse * (isFocused ? 1.24 : 1));
-          v.glowMat.opacity = hasFocus ? 0.25 + brightness * 0.7 : 0.85;
+          v.glowMat.opacity = dimmed ? 0.1 + brightness * 0.8 : 0.85;
         } else if (v.glowSprite && v.glowMat) {
           v.glowSprite.scale.setScalar(v.baseGlowScale * (isFocused ? 1.38 : 1));
-          v.glowMat.opacity = hasFocus
-            ? 0.06 + brightness * 0.56
+          v.glowMat.opacity = dimmed
+            ? 0.04 + brightness * 0.56
             : 0.24 + v.node.luminance * 0.22;
           if (v.bodyMat instanceof THREE.MeshStandardMaterial) {
-            v.bodyMat.emissiveIntensity = hasFocus
-              ? 0.08 + brightness * 0.52
+            v.bodyMat.emissiveIntensity = dimmed
+              ? 0.05 + brightness * 0.52
               : 0.34;
           }
         }
@@ -700,7 +719,7 @@ export function GalaxyCanvas({
           if (hasFocus && (isFocused || activeFocusId === v.node.hubId)) {
             v.orbitMat.opacity = 0.3;
           } else {
-            v.orbitMat.opacity = hasFocus ? baseOp * 0.4 : baseOp;
+            v.orbitMat.opacity = dimmed ? baseOp * 0.35 : baseOp;
           }
         }
       }

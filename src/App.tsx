@@ -1,29 +1,108 @@
 import { useEffect, useMemo, useState } from 'react';
+import { NoteEditor } from './components/editor/NoteEditor';
 import { GalaxyCanvas, type HoveredNodeInfo } from './components/graph/GalaxyCanvas';
+import { CommandSidebar } from './components/hud/CommandSidebar';
 import { GraphControls } from './components/hud/GraphControls';
 import { NodeTooltip } from './components/hud/NodeTooltip';
 import { TopBar } from './components/hud/TopBar';
 import { buildGraphData } from './lib/graphBuilder';
-import { SEED_NOTES } from './lib/seedData';
-import type { GraphViewMode } from './types';
+import { useStore } from './store/useStore';
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<GraphViewMode>('solar');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const {
+    notes,
+    selectedNoteId,
+    editorOpen,
+    sidebarOpen,
+    searchQuery,
+    activeTag,
+    viewMode,
+    paused,
+    resetSignal,
+    setViewMode,
+    togglePause,
+    triggerReset,
+    setSearchQuery,
+    setActiveTag,
+    setSidebarOpen,
+    toggleSidebar,
+    setEditorOpen,
+    selectNode,
+    createNote,
+    updateNote,
+    deleteNote,
+    openWikilink,
+  } = useStore();
+
   const [hoveredInfo, setHoveredInfo] = useState<HoveredNodeInfo | null>(null);
-  const [paused, setPaused] = useState(false);
-  const [resetSignal, setResetSignal] = useState(0);
 
-  const graph = useMemo(() => buildGraphData(SEED_NOTES), []);
-
-  const selectedNode = useMemo(
-    () => graph.nodes.find((n) => n.id === selectedNodeId) ?? null,
-    [graph.nodes, selectedNodeId],
+  const activeNotes = useMemo(
+    () => notes.filter((n) => !n.deletedAt),
+    [notes],
   );
 
-  // Keyboard shortcuts: R = reset camera, Space = toggle orbit motion, Esc = deselect
+  const graph = useMemo(() => buildGraphData(activeNotes), [activeNotes]);
+
+  const degreeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const node of graph.nodes) {
+      map.set(node.id, node.degree);
+    }
+    return map;
+  }, [graph.nodes]);
+
+  const hasActiveFilter = Boolean(searchQuery.trim() || activeTag);
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeNotes
+      .filter((note) => {
+        if (activeTag && !note.tags.includes(activeTag)) return false;
+        if (!q) return true;
+        return (
+          note.title.toLowerCase().includes(q) ||
+          note.content.toLowerCase().includes(q) ||
+          note.tags.some((t) => t.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => (degreeMap.get(b.id) ?? 0) - (degreeMap.get(a.id) ?? 0));
+  }, [activeNotes, activeTag, searchQuery, degreeMap]);
+
+  const matchedNodeIds = useMemo(() => {
+    if (!hasActiveFilter) return null;
+    return new Set(filteredNotes.map((n) => n.id));
+  }, [hasActiveFilter, filteredNotes]);
+
+  const selectedNote = useMemo(
+    () => activeNotes.find((n) => n.id === selectedNoteId) ?? null,
+    [activeNotes, selectedNoteId],
+  );
+
+  const handleSelectTagFromNote = (tag: string) => {
+    setActiveTag(tag);
+    setSidebarOpen(true);
+  };
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        toggleSidebar();
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (editorOpen) {
+          setEditorOpen(false);
+        } else if (sidebarOpen) {
+          setSidebarOpen(false);
+        } else {
+          selectNode(null);
+        }
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -35,28 +114,27 @@ export default function App() {
       }
 
       if (e.key === 'r' || e.key === 'R') {
-        setResetSignal((n) => n + 1);
+        triggerReset();
       } else if (e.code === 'Space') {
         e.preventDefault();
-        setPaused((p) => !p);
-      } else if (e.key === 'Escape') {
-        setSelectedNodeId(null);
+        togglePause();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [editorOpen, sidebarOpen, toggleSidebar, setEditorOpen, setSidebarOpen, selectNode, triggerReset, togglePause]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#030305]">
       <GalaxyCanvas
         graph={graph}
         viewMode={viewMode}
-        selectedNodeId={selectedNodeId}
+        selectedNodeId={selectedNoteId}
+        matchedNodeIds={matchedNodeIds}
         paused={paused}
         resetSignal={resetSignal}
-        onSelectNode={setSelectedNodeId}
+        onSelectNode={(id) => selectNode(id, Boolean(id))}
         onHoverNode={setHoveredInfo}
       />
 
@@ -65,28 +143,61 @@ export default function App() {
         onViewModeChange={setViewMode}
         noteCount={graph.nodes.length}
         linkCount={graph.edges.length}
+        sidebarOpen={sidebarOpen}
+        hasActiveFilter={hasActiveFilter}
+        onToggleSidebar={toggleSidebar}
+        onCreateNote={() => createNote()}
       />
 
-      <NodeTooltip info={hoveredInfo} />
+      {!editorOpen && !sidebarOpen && <NodeTooltip info={hoveredInfo} />}
 
-      <GraphControls
-        paused={paused}
-        onTogglePause={() => setPaused((p) => !p)}
-        onResetView={() => setResetSignal((n) => n + 1)}
-        selectedTitle={selectedNode?.title ?? null}
-        onClearSelection={() => setSelectedNodeId(null)}
+      <CommandSidebar
+        open={sidebarOpen}
+        notes={activeNotes}
+        filteredNotes={filteredNotes}
+        selectedNoteId={selectedNoteId}
+        searchQuery={searchQuery}
+        activeTag={activeTag}
+        degreeMap={degreeMap}
+        onSearchChange={setSearchQuery}
+        onToggleTag={setActiveTag}
+        onSelectNote={(id) => selectNode(id, true)}
+        onCreateNote={(title) => createNote(title)}
+        onClose={() => setSidebarOpen(false)}
       />
+
+      <NoteEditor
+        note={editorOpen ? selectedNote : null}
+        allNotes={activeNotes}
+        onClose={() => setEditorOpen(false)}
+        onUpdate={updateNote}
+        onDelete={deleteNote}
+        onOpenWikilink={openWikilink}
+        onSelectTag={handleSelectTagFromNote}
+      />
+
+      {!editorOpen && (
+        <GraphControls
+          paused={paused}
+          onTogglePause={togglePause}
+          onResetView={triggerReset}
+          selectedTitle={selectedNote?.title ?? null}
+          onClearSelection={() => selectNode(null)}
+        />
+      )}
 
       {/* Minimalist bottom-left status hint */}
-      <footer className="pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col gap-1 text-[11px] text-white/35 sm:left-6">
-        <span className="font-mono-code flex items-center gap-2">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-white/65" />
-          LOCAL · DEMO VAULT
-        </span>
-        <span className="font-mono-code hidden text-[10px] text-white/25 sm:inline">
-          DRAG ORBIT · SCROLL ZOOM · CLICK FOCUS · R RESET · SPACE PAUSE
-        </span>
-      </footer>
+      {!sidebarOpen && (
+        <footer className="pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col gap-1 text-[11px] text-white/35 sm:left-6">
+          <span className="font-mono-code flex items-center gap-2">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-white/65" />
+            LOCAL · MEMORY
+          </span>
+          <span className="font-mono-code hidden text-[10px] text-white/25 sm:inline">
+            CTRL+K SEARCH · CLICK STAR TO EDIT · R RESET · SPACE PAUSE
+          </span>
+        </footer>
+      )}
     </div>
   );
 }

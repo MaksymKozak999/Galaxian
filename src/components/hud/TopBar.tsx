@@ -6,6 +6,10 @@ interface TopBarProps {
   onViewModeChange: (mode: GraphViewMode) => void;
   noteCount: number;
   linkCount: number;
+  sidebarOpen: boolean;
+  hasActiveFilter: boolean;
+  onToggleSidebar: () => void;
+  onCreateNote: () => void;
 }
 
 export function TopBar({
@@ -13,6 +17,10 @@ export function TopBar({
   onViewModeChange,
   noteCount,
   linkCount,
+  sidebarOpen,
+  hasActiveFilter,
+  onToggleSidebar,
+  onCreateNote,
 }: TopBarProps) {
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between px-4 py-3 sm:px-6">
@@ -61,13 +69,22 @@ export function TopBar({
       <div className="pointer-events-auto flex items-center gap-2">
         <button
           type="button"
-          title="Search notes"
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-[#08080c]/80 text-white/70 backdrop-blur-md transition hover:border-white/30 hover:text-white"
+          onClick={onToggleSidebar}
+          title="Search & filter notes (Ctrl/Cmd + K)"
+          className={`relative flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-md transition ${
+            sidebarOpen
+              ? 'border-white bg-white text-black'
+              : 'border-white/12 bg-[#08080c]/80 text-white/70 hover:border-white/30 hover:text-white'
+          }`}
         >
-          <Search className="h-4 w-4" strokeWidth={1.6} />
+          <Search className="h-4 w-4" strokeWidth={1.7} />
+          {hasActiveFilter && !sidebarOpen && (
+            <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-white" />
+          )}
         </button>
         <button
           type="button"
+          onClick={onCreateNote}
           title="New note"
           className="flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white px-3.5 text-xs font-medium text-black transition hover:bg-white/85"
         >
