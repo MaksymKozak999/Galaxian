@@ -1,0 +1,82 @@
+import { Orbit, Search, Plus, User } from 'lucide-react';
+import type { GraphViewMode } from '../../types';
+
+interface TopBarProps {
+  viewMode: GraphViewMode;
+  onViewModeChange: (mode: GraphViewMode) => void;
+  noteCount: number;
+}
+
+export function TopBar({ viewMode, onViewModeChange, noteCount }: TopBarProps) {
+  return (
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between px-4 py-3 sm:px-6">
+      {/* Brand */}
+      <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-white/12 bg-[#08080c]/80 px-3.5 py-2 backdrop-blur-md">
+        <Orbit className="h-4 w-4 text-white" strokeWidth={1.6} />
+        <span className="text-sm font-medium tracking-[0.14em] text-white uppercase">
+          Galaxian
+        </span>
+        <span className="hidden h-3 w-px bg-white/15 sm:inline-block" />
+        <span className="font-mono-code hidden text-[11px] text-white/45 sm:inline-block">
+          {noteCount} nodes
+        </span>
+      </div>
+
+      {/* Center view toggle */}
+      <nav
+        aria-label="Graph layout mode"
+        className="pointer-events-auto flex items-center rounded-full border border-white/12 bg-[#08080c]/80 p-1 backdrop-blur-md"
+      >
+        <button
+          type="button"
+          onClick={() => onViewModeChange('solar')}
+          className={`rounded-full px-3 py-1 text-xs font-medium tracking-wide transition ${
+            viewMode === 'solar'
+              ? 'bg-white text-black'
+              : 'text-white/60 hover:text-white'
+          }`}
+        >
+          Solar
+        </button>
+        <button
+          type="button"
+          onClick={() => onViewModeChange('spiral')}
+          className={`rounded-full px-3 py-1 text-xs font-medium tracking-wide transition ${
+            viewMode === 'spiral'
+              ? 'bg-white text-black'
+              : 'text-white/60 hover:text-white'
+          }`}
+        >
+          Spiral
+        </button>
+      </nav>
+
+      {/* Actions */}
+      <div className="pointer-events-auto flex items-center gap-2">
+        <button
+          type="button"
+          title="Search notes"
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-[#08080c]/80 text-white/70 backdrop-blur-md transition hover:border-white/30 hover:text-white"
+        >
+          <Search className="h-4 w-4" strokeWidth={1.6} />
+        </button>
+        <button
+          type="button"
+          title="New note"
+          className="flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white px-3.5 text-xs font-medium text-black transition hover:bg-white/85"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          <span className="hidden sm:inline">Note</span>
+        </button>
+        <button
+          type="button"
+          title="Account (Guest mode)"
+          className="flex h-9 items-center gap-2 rounded-full border border-white/12 bg-[#08080c]/80 px-3 text-xs text-white/70 backdrop-blur-md transition hover:border-white/30 hover:text-white"
+        >
+          <User className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span className="hidden md:inline">Guest</span>
+        </button>
+      </div>
+    </header>
+  );
+}

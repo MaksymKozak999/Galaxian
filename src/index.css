@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+:root {
+  --bg-void: #030305;
+  --bg-surface: rgba(8, 8, 12, 0.78);
+  --bg-surface-solid: #0a0a0e;
+  --bg-elevated: rgba(255, 255, 255, 0.05);
+  --border-hairline: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.62);
+  --text-muted: rgba(255, 255, 255, 0.36);
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Crisp monochrome scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+/* Subtle cosmic backdrop placeholder for Stage 1 shell */
+.void-backdrop {
+  background:
+    radial-gradient(circle at 50% 48%, rgba(255, 255, 255, 0.055) 0%, transparent 42%),
+    radial-gradient(circle at 18% 22%, rgba(255, 255, 255, 0.025) 0%, transparent 32%),
+    radial-gradient(circle at 82% 76%, rgba(255, 255, 255, 0.025) 0%, transparent 32%),
+    #030305;
+}
